@@ -1,0 +1,37 @@
+package web
+
+// Layout is the shared HTML shell. Page templates call it and pass their body
+// as children. htmx is vendored under /static/js so there is no runtime CDN.
+templ Layout(title string, nav Nav) {
+	<!DOCTYPE html>
+	<html lang="en">
+		<head>
+			<meta charset="utf-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1"/>
+			<title>{ title } · SignFlow</title>
+			<link rel="stylesheet" href="/static/css/style.css"/>
+			<script src="/static/js/htmx.min.js"></script>
+		</head>
+		<body>
+			<header class="topbar">
+				<a href="/" class="brand">✍️ SignFlow</a>
+				<nav>
+					if nav.LoggedIn {
+						<a href="/dashboard">Dashboard</a>
+						<span class="who">{ nav.Email }</span>
+						<form method="post" action="/logout"><button>Log out</button></form>
+					} else {
+						<a href="/login">Log in</a>
+						<a href="/register">Register</a>
+					}
+				</nav>
+			</header>
+			<main class="container">
+				{ children... }
+			</main>
+			<footer class="footer">
+				<p>SignFlow — reference app for the Programuoki server-side web track.</p>
+			</footer>
+		</body>
+	</html>
+}

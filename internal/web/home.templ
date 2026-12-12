@@ -1,0 +1,24 @@
+package web
+
+import "strconv"
+
+// Home is the landing page for anonymous visitors.
+templ Home(nav Nav, userCount int64) {
+	@Layout("Home", nav) {
+		<section class="hero">
+			<h1>Sign documents. Keep the receipts.</h1>
+			<p class="lead">
+				Upload a document, invite people to sign it through a link, and keep an
+				audit trail that cannot be edited afterwards.
+			</p>
+			<div class="actions">
+				<a class="btn btn-primary" href="/register">Create an account</a>
+				<a class="btn" href="/login">Log in</a>
+			</div>
+		</section>
+		<section class="card">
+			<h2>Skeleton status</h2>
+			<p>Registered users in the database: <strong>{ strconv.FormatInt(userCount, 10) }</strong></p>
+		</section>
+	}
+}
