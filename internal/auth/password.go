@@ -1,4 +1,4 @@
-// Package auth holds password hashing.
+// Package auth holds password hashing and bearer-token helpers.
 package auth
 
 import (

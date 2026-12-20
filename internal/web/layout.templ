@@ -2,15 +2,27 @@ package web
 
 // Layout is the shared HTML shell. Page templates call it and pass their body
 // as children. htmx is vendored under /static/js so there is no runtime CDN.
+//
+// CSRF for htmx: the token is published in a <meta> tag and copied into the
+// X-CSRF-Token header of every htmx request. gorilla/csrf reads that header
+// BEFORE parsing the body, so a multipart upload is never consumed twice (a
+// hidden field in a multipart form would arrive after the file and fail).
 templ Layout(title string, nav Nav) {
 	<!DOCTYPE html>
 	<html lang="en">
 		<head>
 			<meta charset="utf-8"/>
 			<meta name="viewport" content="width=device-width, initial-scale=1"/>
+			<meta name="csrf-token" content={ nav.CSRFToken }/>
 			<title>{ title } · SignFlow</title>
 			<link rel="stylesheet" href="/static/css/style.css"/>
 			<script src="/static/js/htmx.min.js"></script>
+			<script>
+				document.addEventListener("htmx:configRequest", function (evt) {
+					var m = document.querySelector('meta[name="csrf-token"]');
+					if (m) { evt.detail.headers["X-CSRF-Token"] = m.getAttribute("content"); }
+				});
+			</script>
 		</head>
 		<body>
 			<header class="topbar">
@@ -19,7 +31,10 @@ templ Layout(title string, nav Nav) {
 					if nav.LoggedIn {
 						<a href="/dashboard">Dashboard</a>
 						<span class="who">{ nav.Email }</span>
-						<form method="post" action="/logout"><button>Log out</button></form>
+						<form method="post" action="/logout">
+							@authCSRF(nav.CSRFToken)
+							<button>Log out</button>
+						</form>
 					} else {
 						<a href="/login">Log in</a>
 						<a href="/register">Register</a>

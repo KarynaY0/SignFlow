@@ -9,7 +9,7 @@ package web
 import "github.com/a-h/templ"
 import templruntime "github.com/a-h/templ/runtime"
 
-func Dashboard(nav Nav) templ.Component {
+func Dashboard(nav Nav, docs []DocumentView) templ.Component {
 	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
 		if templ_7745c5c3_CtxErr := ctx.Err(); templ_7745c5c3_CtxErr != nil {
@@ -51,7 +51,15 @@ func Dashboard(nav Nav) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, "</strong>.</p></section><section class=\"card\"><h2>Your documents</h2><p class=\"muted\">Document upload arrives in the documents phase. For now, auth is live: your session is stored server-side and this page is protected by <code>RequireAuth</code>.</p></section>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, "</strong>.</p></section><section class=\"card\"><h2>Upload a document</h2><form id=\"upload-form\" class=\"form\" hx-post=\"/documents\" hx-encoding=\"multipart/form-data\" hx-target=\"#doc-list\" hx-swap=\"outerHTML\"><div class=\"field\"><label for=\"file\">File (max 25 MB)</label> <input id=\"file\" type=\"file\" name=\"file\" required></div><progress id=\"upload-progress\" value=\"0\" max=\"100\" hidden></progress><div id=\"upload-error\" class=\"flash flash-error\" hidden></div><button class=\"btn btn-primary\" type=\"submit\">Upload</button></form></section><section class=\"card\"><h2>Your documents</h2>")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = DocumentList(docs).Render(ctx, templ_7745c5c3_Buffer)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 3, "</section><script>\n\t\t\t(function () {\n\t\t\t\tvar form = document.getElementById(\"upload-form\");\n\t\t\t\tvar bar = document.getElementById(\"upload-progress\");\n\t\t\t\tvar err = document.getElementById(\"upload-error\");\n\t\t\t\tform.addEventListener(\"htmx:beforeRequest\", function () {\n\t\t\t\t\terr.hidden = true; bar.value = 0; bar.hidden = false;\n\t\t\t\t});\n\t\t\t\tform.addEventListener(\"htmx:xhr:progress\", function (e) {\n\t\t\t\t\tif (e.detail.lengthComputable) { bar.value = (e.detail.loaded / e.detail.total) * 100; }\n\t\t\t\t});\n\t\t\t\tform.addEventListener(\"htmx:afterRequest\", function (e) {\n\t\t\t\t\tbar.hidden = true;\n\t\t\t\t\tif (e.detail.successful) { form.reset(); return; }\n\t\t\t\t\tvar xhr = e.detail.xhr;\n\t\t\t\t\terr.textContent = xhr && xhr.status === 413\n\t\t\t\t\t\t? \"That file is too large (limit 25 MB).\"\n\t\t\t\t\t\t: \"Upload failed\" + (xhr && xhr.responseText ? \": \" + xhr.responseText.trim() : \".\");\n\t\t\t\t\terr.hidden = false;\n\t\t\t\t});\n\t\t\t})();\n\t\t</script>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

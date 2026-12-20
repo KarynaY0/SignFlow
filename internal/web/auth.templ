@@ -1,5 +1,11 @@
 package web
 
+// authCSRF is the hidden field every plain <form method="post"> must carry.
+// (htmx requests use the X-CSRF-Token header instead; see layout.templ.)
+templ authCSRF(token string) {
+	<input type="hidden" name="gorilla.csrf.Token" value={ token }/>
+}
+
 templ Register(nav Nav, email, errMsg string) {
 	@Layout("Register", nav) {
 		<div class="card auth-card">
@@ -8,6 +14,7 @@ templ Register(nav Nav, email, errMsg string) {
 				<div class="flash flash-error">{ errMsg }</div>
 			}
 			<form method="post" action="/register" class="form">
+				@authCSRF(nav.CSRFToken)
 				<div class="field">
 					<label for="email">Email</label>
 					<input id="email" name="email" type="email" value={ email } required autofocus/>
@@ -35,6 +42,7 @@ templ Login(nav Nav, email, errMsg string) {
 				<div class="flash flash-error">{ errMsg }</div>
 			}
 			<form method="post" action="/login" class="form">
+				@authCSRF(nav.CSRFToken)
 				<div class="field">
 					<label for="email">Email</label>
 					<input id="email" name="email" type="email" value={ email } required autofocus/>
@@ -45,7 +53,69 @@ templ Login(nav Nav, email, errMsg string) {
 				</div>
 				<button class="btn btn-primary" type="submit">Log in</button>
 			</form>
+			<p class="muted"><a href="/forgot">Forgot your password?</a></p>
 			<p class="muted">No account yet? <a href="/register">Register</a>.</p>
+		</div>
+	}
+}
+
+// Forgot asks for an email. Once submitted it shows the SAME generic
+// confirmation whether or not the account exists (no enumeration).
+templ Forgot(nav Nav, submitted bool, email string) {
+	@Layout("Forgot password", nav) {
+		<div class="card auth-card">
+			<h1>Forgot your password?</h1>
+			if submitted {
+				<div class="flash flash-ok">
+					If an account exists for { email }, we've sent a password-reset link.
+					In development it is printed to the server log.
+				</div>
+				<p class="muted"><a href="/login">Back to log in</a></p>
+			} else {
+				<p class="muted">Enter your email and we'll send you a link to choose a new password.</p>
+				<form method="post" action="/forgot" class="form">
+					@authCSRF(nav.CSRFToken)
+					<div class="field">
+						<label for="email">Email</label>
+						<input id="email" name="email" type="email" value={ email } required autofocus/>
+					</div>
+					<button class="btn btn-primary" type="submit">Send reset link</button>
+				</form>
+				<p class="muted"><a href="/login">Back to log in</a></p>
+			}
+		</div>
+	}
+}
+
+templ ResetPassword(nav Nav, token, errMsg string) {
+	@Layout("Reset password", nav) {
+		<div class="card auth-card">
+			<h1>Choose a new password</h1>
+			if errMsg != "" {
+				<div class="flash flash-error">{ errMsg }</div>
+			}
+			<form method="post" action={ templ.SafeURL("/reset/" + token) } class="form">
+				@authCSRF(nav.CSRFToken)
+				<div class="field">
+					<label for="password">New password</label>
+					<input id="password" name="password" type="password" minlength="8" maxlength="64" required autofocus/>
+				</div>
+				<div class="field">
+					<label for="confirm">Confirm new password</label>
+					<input id="confirm" name="confirm" type="password" minlength="8" maxlength="64" required/>
+				</div>
+				<button class="btn btn-primary" type="submit">Set new password</button>
+			</form>
+		</div>
+	}
+}
+
+templ ResetInvalid(nav Nav) {
+	@Layout("Invalid reset link", nav) {
+		<div class="card auth-card">
+			<h1>This reset link is invalid</h1>
+			<p class="muted">It may have expired or already been used. Reset links work once and last one hour.</p>
+			<a class="btn btn-primary" href="/forgot">Request a new link</a>
 		</div>
 	}
 }

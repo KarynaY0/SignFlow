@@ -1,16 +1,55 @@
 package web
 
-templ Dashboard(nav Nav) {
+templ Dashboard(nav Nav, docs []DocumentView) {
 	@Layout("Dashboard", nav) {
 		<section class="hero">
 			<h1>Welcome back</h1>
 			<p class="lead">You're signed in as <strong>{ nav.Email }</strong>.</p>
 		</section>
 		<section class="card">
-			<h2>Your documents</h2>
-			<p class="muted">Document upload arrives in the documents phase. For now,
-				auth is live: your session is stored server-side and this page is
-				protected by <code>RequireAuth</code>.</p>
+			<h2>Upload a document</h2>
+			<form
+				id="upload-form"
+				class="form"
+				hx-post="/documents"
+				hx-encoding="multipart/form-data"
+				hx-target="#doc-list"
+				hx-swap="outerHTML"
+			>
+				<div class="field">
+					<label for="file">File (max 25 MB)</label>
+					<input id="file" type="file" name="file" required/>
+				</div>
+				<progress id="upload-progress" value="0" max="100" hidden></progress>
+				<div id="upload-error" class="flash flash-error" hidden></div>
+				<button class="btn btn-primary" type="submit">Upload</button>
+			</form>
 		</section>
+		<section class="card">
+			<h2>Your documents</h2>
+			@DocumentList(docs)
+		</section>
+		<script>
+			(function () {
+				var form = document.getElementById("upload-form");
+				var bar = document.getElementById("upload-progress");
+				var err = document.getElementById("upload-error");
+				form.addEventListener("htmx:beforeRequest", function () {
+					err.hidden = true; bar.value = 0; bar.hidden = false;
+				});
+				form.addEventListener("htmx:xhr:progress", function (e) {
+					if (e.detail.lengthComputable) { bar.value = (e.detail.loaded / e.detail.total) * 100; }
+				});
+				form.addEventListener("htmx:afterRequest", function (e) {
+					bar.hidden = true;
+					if (e.detail.successful) { form.reset(); return; }
+					var xhr = e.detail.xhr;
+					err.textContent = xhr && xhr.status === 413
+						? "That file is too large (limit 25 MB)."
+						: "Upload failed" + (xhr && xhr.responseText ? ": " + xhr.responseText.trim() : ".");
+					err.hidden = false;
+				});
+			})();
+		</script>
 	}
 }
