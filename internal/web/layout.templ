@@ -30,6 +30,7 @@ templ Layout(title string, nav Nav) {
 				<nav>
 					if nav.LoggedIn {
 						<a href="/dashboard">Dashboard</a>
+						<a href="/teams">Teams</a>
 						<span class="who">{ nav.Email }</span>
 						<form method="post" action="/logout">
 							@authCSRF(nav.CSRFToken)
@@ -41,12 +42,9 @@ templ Layout(title string, nav Nav) {
 					}
 				</nav>
 			</header>
-			<main class="container">
-				{ children... }
-			</main>
-			<footer class="footer">
-				<p>SignFlow — reference app for the Programuoki server-side web track.</p>
-			</footer>
-		</body>
-	</html>
-}
+						<main class="container">
+            				{ children... }
+            			</main>
+            		</body>
+            	</html>
+            }

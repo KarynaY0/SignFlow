@@ -1,0 +1,29 @@
+package web
+
+// AuditLog renders the append-only trail: time, frozen message, actor.
+// Security rows (bad_token / tamper_detected) are highlighted.
+templ AuditLog(events []AuditView) {
+	<section class="card">
+		<h2>Audit trail</h2>
+		if len(events) == 0 {
+			<p class="muted">No events yet.</p>
+		} else {
+			<ol class="audit">
+				for _, e := range events {
+					<li class={ auditRowClass(e) }>
+						<time>{ e.Time }</time>
+						<span class="audit-msg">{ e.Message }</span>
+						<span class="audit-actor muted">{ e.Actor }</span>
+					</li>
+				}
+			</ol>
+		}
+	</section>
+}
+
+func auditRowClass(e AuditView) string {
+	if e.Security {
+		return "audit-row audit-security"
+	}
+	return "audit-row"
+}

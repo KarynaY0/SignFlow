@@ -10,6 +10,19 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type AuditEvent struct {
+	Seq           *int64             `json:"seq"`
+	ID            pgtype.UUID        `json:"id"`
+	DocumentID    pgtype.UUID        `json:"document_id"`
+	EventType     string             `json:"event_type"`
+	Message       string             `json:"message"`
+	ActorType     string             `json:"actor_type"`
+	ActorUserID   pgtype.UUID        `json:"actor_user_id"`
+	ActorSignerID pgtype.UUID        `json:"actor_signer_id"`
+	ActorLabel    string             `json:"actor_label"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+}
+
 type Document struct {
 	ID          pgtype.UUID        `json:"id"`
 	OwnerID     pgtype.UUID        `json:"owner_id"`
@@ -20,6 +33,7 @@ type Document struct {
 	StorageKey  string             `json:"storage_key"`
 	Status      string             `json:"status"`
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	TeamID      pgtype.UUID        `json:"team_id"`
 }
 
 type PasswordResetToken struct {
@@ -50,6 +64,32 @@ type Signer struct {
 	SignedDocHash *string            `json:"signed_doc_hash"`
 	ExpiresAt     pgtype.Timestamptz `json:"expires_at"`
 	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	DeclineReason *string            `json:"decline_reason"`
+}
+
+type Team struct {
+	ID        pgtype.UUID        `json:"id"`
+	Name      string             `json:"name"`
+	CreatedBy pgtype.UUID        `json:"created_by"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+}
+
+type TeamInvite struct {
+	ID         pgtype.UUID        `json:"id"`
+	TeamID     pgtype.UUID        `json:"team_id"`
+	Email      string             `json:"email"`
+	TokenHash  string             `json:"token_hash"`
+	InvitedBy  pgtype.UUID        `json:"invited_by"`
+	ExpiresAt  pgtype.Timestamptz `json:"expires_at"`
+	AcceptedAt *time.Time         `json:"accepted_at"`
+	CreatedAt  pgtype.Timestamptz `json:"created_at"`
+}
+
+type TeamMember struct {
+	TeamID   pgtype.UUID        `json:"team_id"`
+	UserID   pgtype.UUID        `json:"user_id"`
+	Role     string             `json:"role"`
+	JoinedAt pgtype.Timestamptz `json:"joined_at"`
 }
 
 type User struct {

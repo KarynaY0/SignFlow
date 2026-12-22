@@ -1,0 +1,169 @@
+package web
+
+// integrityBanner reports a LIVE re-hash of the stored file. Quiet green when
+// it still matches the SHA-256 recorded at upload, loud red when it does not.
+// It never blocks anything: this app records evidence, it does not prevent.
+templ integrityBanner(v IntegrityView) {
+	if v.Missing {
+		<div class="integrity integrity-bad" role="alert">
+			<strong>⚠ FILE MISSING.</strong>
+			The stored file could not be found, so its SHA-256 cannot be checked.
+			<div>recorded at upload: <code class="hash">{ v.RecordedHash }</code></div>
+		</div>
+	} else if v.Matches {
+		<div class="integrity integrity-ok">
+			Integrity verified — the stored file still matches the SHA-256 recorded at upload.
+		</div>
+	} else {
+		<div class="integrity integrity-bad" role="alert">
+			<strong>⚠ TAMPER DETECTED.</strong>
+			The stored file no longer matches the SHA-256 recorded at upload.
+			<div>recorded at upload: <code class="hash">{ v.RecordedHash }</code></div>
+			<div>file right now: <code class="hash">{ v.CurrentHash }</code></div>
+		</div>
+	}
+}
+
+// signatureCaveat is the honesty notice. It appears on EVERY signer-facing
+// page. It says what a signature or a decline is, and what it is not.
+templ signatureCaveat() {
+	<aside class="caveat">
+		<strong>What this is — and is not.</strong>
+		A signature here is a typed name, a timestamp, and a SHA-256 fingerprint of
+		the document at the moment of signing. A decline is only a record that you
+		refused these exact bytes at this time. Both are tamper-evident notes, nothing
+		more: not a qualified or advanced electronic signature (eIDAS), not PKI, and
+		not proof of identity.
+	</aside>
+}
+
+templ signDocSummary(v SigningView) {
+	<dl class="meta">
+		<dt>Document</dt>
+		<dd>{ v.Filename }</dd>
+		<dt>Type</dt>
+		<dd>{ v.ContentType }</dd>
+		<dt>Size</dt>
+		<dd>{ v.SizeHuman }</dd>
+		<dt>Invited as</dt>
+		<dd>{ v.SignerEmail }</dd>
+	</dl>
+}
+
+// SignForm is the pending state: review, download, then sign OR decline.
+templ SignForm(nav Nav, v SigningView, errMsg string) {
+	@Layout("Sign "+v.Filename, nav) {
+		<section class="card">
+			<h1>Please review and sign</h1>
+			@integrityBanner(v.Integrity)
+			if errMsg != "" {
+				<div class="flash flash-error">{ errMsg }</div>
+			}
+			@signDocSummary(v)
+			<div class="actions">
+				<a class="btn" href={ templ.SafeURL("/sign/" + v.Token + "/download") }>Download</a>
+			</div>
+			<p class="muted">Link valid until { v.ExpiresAt }.</p>
+		</section>
+		<section class="card">
+			<h2>Sign</h2>
+			<form method="post" action={ templ.SafeURL("/sign/" + v.Token) } class="form">
+				@authCSRF(nav.CSRFToken)
+				<div class="field">
+					<label for="name">Type your full name</label>
+					<input id="name" name="name" type="text" maxlength="200" autocomplete="name" required/>
+				</div>
+				<button class="btn btn-primary" type="submit">Sign</button>
+			</form>
+		</section>
+		<section class="card">
+			<h2>Decline</h2>
+			<p class="muted">Declining ends this signing request for everyone.</p>
+			<form method="post" action={ templ.SafeURL("/sign/" + v.Token + "/decline") } class="form">
+				@authCSRF(nav.CSRFToken)
+				<div class="field">
+					<label for="reason">Reason</label>
+					<textarea id="reason" name="reason" rows="3" maxlength="500" required></textarea>
+				</div>
+				<button class="btn btn-danger" type="submit">Decline</button>
+			</form>
+		</section>
+		@signatureCaveat()
+	}
+}
+
+// SignDone is the terminal "signed" state; it is also what a repeat visit sees.
+templ SignDone(nav Nav, v SigningView) {
+	@Layout("Signed", nav) {
+		<section class="card">
+			<h1>✓ You've signed</h1>
+			@integrityBanner(v.Integrity)
+			@signDocSummary(v)
+			<dl class="meta">
+				<dt>Signed as</dt>
+				<dd>{ v.SignedName }</dd>
+				<dt>Signed at</dt>
+				<dd>{ v.SignedAt }</dd>
+				<dt>SHA-256 signed</dt>
+				<dd><code class="hash">{ v.SignedHash }</code></dd>
+			</dl>
+			<div class="actions">
+				<a class="btn" href={ templ.SafeURL("/sign/" + v.Token + "/download") }>Download</a>
+			</div>
+		</section>
+		@signatureCaveat()
+	}
+}
+
+// SignDeclined is the terminal "declined" state, shown to the signer who declined.
+templ SignDeclined(nav Nav, v SigningView) {
+	@Layout("Declined", nav) {
+		<section class="card">
+			<h1>You declined to sign</h1>
+			@integrityBanner(v.Integrity)
+			@signDocSummary(v)
+			<dl class="meta">
+				<dt>Your reason</dt>
+				<dd>{ v.DeclineReason }</dd>
+			</dl>
+		</section>
+		@signatureCaveat()
+	}
+}
+
+// SignClosed: this signer is still pending but the request ended without them
+// (another signer declined, or it already completed). Nothing more can be done.
+templ SignClosed(nav Nav, v SigningView, status string) {
+	@Layout("Request closed", nav) {
+		<section class="card">
+			<h1>This signing request is closed</h1>
+			if status == "declined" {
+				<p>Another signer declined, which ends the request for everyone. Nothing more is needed from you.</p>
+			} else {
+				<p>This request has already finished. Nothing more is needed from you.</p>
+			}
+			@signDocSummary(v)
+		</section>
+		@signatureCaveat()
+	}
+}
+
+templ SignExpired(nav Nav) {
+	@Layout("Link expired", nav) {
+		<section class="card">
+			<h1>This signing link has expired</h1>
+			<p>Ask the sender to invite you again.</p>
+		</section>
+		@signatureCaveat()
+	}
+}
+
+templ SignInvalid(nav Nav) {
+	@Layout("Link not found", nav) {
+		<section class="card">
+			<h1>Signing link not found</h1>
+			<p>This link is not valid. Check that you copied the whole link from the email.</p>
+		</section>
+		@signatureCaveat()
+	}
+}

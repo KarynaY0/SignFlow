@@ -18,10 +18,18 @@ templ DocumentList(docs []DocumentView) {
 templ documentRow(d DocumentView) {
 	<li class="doc-row">
 		<span class="doc-title">{ d.Filename }</span>
-		<span class="doc-meta">{ d.SizeHuman }</span>
+		<span class="doc-meta">
+			{ d.SizeHuman }
+			if !d.IsMine {
+				· by { d.OwnerEmail }
+			}
+		</span>
+		if d.TeamName != "" {
+			<span class="badge badge-team" title="Shared with this team">👥 { d.TeamName }</span>
+		}
 		<span class={ "badge badge-" + d.Status }>{ d.Status }</span>
 		<a class="btn" href={ templ.SafeURL("/documents/" + d.ID) }>View</a>
-		if d.IsDraft {
+		if d.CanDelete {
 			<button
 				class="btn btn-danger"
 				type="button"
@@ -34,14 +42,22 @@ templ documentRow(d DocumentView) {
 	</li>
 }
 
-// DocumentDetail shows one document, its roster, and (while draft) the invite form.
-templ DocumentDetail(nav Nav, d DocumentView, roster SignerRoster, errMsg string) {
+// DocumentDetail shows one document: live integrity check, the roster, the
+// invite form (while draft) and the audit trail.
+templ DocumentDetail(nav Nav, d DocumentView, share ShareView, integ IntegrityView, roster SignerRoster, events []AuditView, errMsg string) {
 	@Layout(d.Filename, nav) {
 		<p><a href="/dashboard">← Back to dashboard</a></p>
 		<section class="card">
 			<h1>{ d.Filename }</h1>
 			if errMsg != "" {
 				<div class="flash flash-error">{ errMsg }</div>
+			}
+			@integrityBanner(integ)
+			if d.Status == "completed" {
+				<div class="flash flash-ok">Completed — every invited signer has signed.</div>
+			}
+			if d.Status == "declined" {
+				<div class="flash flash-error">Declined — a signer declined, which ended this request. No further signing is possible.</div>
 			}
 			<dl class="meta">
 				<dt>Status</dt>
@@ -51,13 +67,22 @@ templ DocumentDetail(nav Nav, d DocumentView, roster SignerRoster, errMsg string
 				<dt>Size</dt>
 				<dd>{ d.SizeHuman }</dd>
 				<dt>Uploaded</dt>
-				<dd>{ d.CreatedAt }</dd>
+				<dd>{ d.CreatedAt }
+					if !d.IsMine {
+						by { share.OwnerEmail }
+					}
+				</dd>
+				if share.TeamName != "" {
+					<dt>Shared with</dt>
+					<dd><span class="badge badge-team">👥 { share.TeamName }</span></dd>
+				}
 				<dt>SHA-256</dt>
 				<dd><code class="hash">{ d.FileHash }</code></dd>
 			</dl>
 			<div class="actions">
 				<a class="btn btn-primary" href={ templ.SafeURL("/documents/" + d.ID + "/download") }>Download</a>
-				if d.IsDraft {
+				<a class="btn" href={ templ.SafeURL("/documents/" + d.ID + "/audit.json") }>Audit (JSON)</a>
+				if d.CanDelete {
 					<button
 						class="btn btn-danger"
 						type="button"
@@ -67,6 +92,7 @@ templ DocumentDetail(nav Nav, d DocumentView, roster SignerRoster, errMsg string
 				}
 			</div>
 		</section>
+		@sharingCard(nav, d, share)
 		if d.IsDraft {
 			<section class="card">
 				<h2>Invite signers</h2>
@@ -83,15 +109,82 @@ templ DocumentDetail(nav Nav, d DocumentView, roster SignerRoster, errMsg string
 		} else {
 			<section class="card">
 				<h2>Signers ({ strconv.Itoa(roster.SignedCount) } of { strconv.Itoa(roster.Total) } signed)</h2>
-				<ul class="doc-list">
-					for _, s := range roster.Signers {
-						<li class="doc-row">
-							<span class="doc-title">{ s.Email }</span>
-							<span class={ "badge badge-" + s.Status }>{ s.Status }</span>
-						</li>
-					}
-				</ul>
+				<div class="table-wrap">
+					<table class="roster">
+						<thead>
+							<tr>
+								<th>Signer</th>
+								<th>Status</th>
+								<th>Signed as</th>
+								<th>Signed at</th>
+								<th>Hash signed</th>
+							</tr>
+						</thead>
+						<tbody>
+							for _, s := range roster.Signers {
+								<tr>
+									<td>{ s.Email }</td>
+									<td><span class={ "badge badge-" + s.Status }>{ s.Status }</span></td>
+									<td>{ s.SignedName }</td>
+									<td>{ s.SignedAt }</td>
+									<td>
+										if s.SignedDocHash != "" {
+											<code class="hash">{ shortHashView(s.SignedDocHash) }</code>
+										}
+										if s.DiffersFromFile {
+											<span class="differs" title="This signature's hash differs from the file's current hash">⚠ differs</span>
+										}
+										if s.IsDeclined {
+											<span class="decline-reason">Declined: { s.DeclineReason }</span>
+										}
+									</td>
+								</tr>
+							}
+						</tbody>
+					</table>
+				</div>
 			</section>
 		}
+		@AuditLog(events)
 	}
+}
+
+// shortHashView shows the first 12 hex chars; the full hash is in the audit
+// trail and on the signer's receipt.
+func shortHashView(h string) string {
+	if len(h) <= 12 {
+		return h
+	}
+	return h[:12] + "…"
+}
+
+
+// sharingCard: the uploader picks which team (if any) can see this document.
+// Teammates see who it is shared with but cannot change it.
+templ sharingCard(nav Nav, d DocumentView, share ShareView) {
+	<section class="card">
+		<h2>Sharing</h2>
+		if share.CanShare {
+			if len(share.Options) == 0 {
+				<p class="muted">This document is private. <a href="/teams">Create or join a team</a> to share it.</p>
+			} else {
+				<p class="muted">Members of the chosen team can view it, download it, read its audit trail and send it for signature. You stay its owner.</p>
+				<form method="post" action={ templ.SafeURL("/documents/" + d.ID + "/share") } class="form">
+					@authCSRF(nav.CSRFToken)
+					<div class="field">
+						<label for="team_id">Share with</label>
+						<select id="team_id" name="team_id">
+							<option value="" selected?={ share.TeamID == "" }>Private (only me)</option>
+							for _, o := range share.Options {
+								<option value={ o.ID } selected?={ o.ID == share.TeamID }>{ o.Name }</option>
+							}
+						</select>
+					</div>
+					<button class="btn" type="submit">Save sharing</button>
+				</form>
+			}
+		} else {
+			<p class="muted">Uploaded by { share.OwnerEmail } and shared with your team “{ share.TeamName }”. Only the uploader can change sharing.</p>
+		}
+	</section>
 }

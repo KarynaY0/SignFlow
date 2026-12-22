@@ -26,7 +26,7 @@ templ Dashboard(nav Nav, docs []DocumentView) {
 			</form>
 		</section>
 		<section class="card">
-			<h2>Your documents</h2>
+			<h2>Your documents <span class="muted">(including those shared with your teams)</span></h2>
 			@DocumentList(docs)
 		</section>
 		<script>

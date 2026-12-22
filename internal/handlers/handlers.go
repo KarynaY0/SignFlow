@@ -56,7 +56,7 @@ func (h *Handlers) Health(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	if _, err := h.Queries.CountUsers(ctx); err != nil {
+	if err := h.Pool.Ping(ctx); err != nil {
 		h.Log.Error("health check failed", "err", err)
 		w.WriteHeader(http.StatusServiceUnavailable)
 		_, _ = w.Write([]byte("unhealthy"))

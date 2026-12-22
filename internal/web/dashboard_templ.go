@@ -51,7 +51,7 @@ func Dashboard(nav Nav, docs []DocumentView) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, "</strong>.</p></section><section class=\"card\"><h2>Upload a document</h2><form id=\"upload-form\" class=\"form\" hx-post=\"/documents\" hx-encoding=\"multipart/form-data\" hx-target=\"#doc-list\" hx-swap=\"outerHTML\"><div class=\"field\"><label for=\"file\">File (max 25 MB)</label> <input id=\"file\" type=\"file\" name=\"file\" required></div><progress id=\"upload-progress\" value=\"0\" max=\"100\" hidden></progress><div id=\"upload-error\" class=\"flash flash-error\" hidden></div><button class=\"btn btn-primary\" type=\"submit\">Upload</button></form></section><section class=\"card\"><h2>Your documents</h2>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, "</strong>.</p></section><section class=\"card\"><h2>Upload a document</h2><form id=\"upload-form\" class=\"form\" hx-post=\"/documents\" hx-encoding=\"multipart/form-data\" hx-target=\"#doc-list\" hx-swap=\"outerHTML\"><div class=\"field\"><label for=\"file\">File (max 25 MB)</label> <input id=\"file\" type=\"file\" name=\"file\" required></div><progress id=\"upload-progress\" value=\"0\" max=\"100\" hidden></progress><div id=\"upload-error\" class=\"flash flash-error\" hidden></div><button class=\"btn btn-primary\" type=\"submit\">Upload</button></form></section><section class=\"card\"><h2>Your documents <span class=\"muted\">(including those shared with your teams)</span></h2>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

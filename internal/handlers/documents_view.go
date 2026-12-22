@@ -3,6 +3,8 @@ package handlers
 import (
 	"fmt"
 
+	"github.com/jackc/pgx/v5/pgtype"
+
 	"github.com/KarynaY0/SignFlow/internal/db"
 	"github.com/KarynaY0/SignFlow/internal/web"
 )
@@ -10,6 +12,7 @@ import (
 const timeLayout = "2006-01-02 15:04 UTC"
 
 // viewDocument maps a db row to the plain-string view the templates take.
+// It knows nothing about the viewer; viewDocumentFor adds the team context.
 func viewDocument(d db.Document) web.DocumentView {
 	return web.DocumentView{
 		ID:          uuidString(d.ID),
@@ -23,10 +26,26 @@ func viewDocument(d db.Document) web.DocumentView {
 	}
 }
 
-func viewDocuments(ds []db.Document) []web.DocumentView {
-	out := make([]web.DocumentView, 0, len(ds))
-	for _, d := range ds {
-		out = append(out, viewDocument(d))
+// viewDocumentFor adds what depends on WHO is looking: whether they uploaded it,
+// which team it is shared with, and whether they may delete it.
+// viewerRole is the viewer's role in the document's team ("" if none).
+func viewDocumentFor(d db.Document, viewerID pgtype.UUID, teamName, ownerEmail, viewerRole string) web.DocumentView {
+	v := viewDocument(d)
+	v.TeamName = teamName
+	v.OwnerEmail = ownerEmail
+	v.IsMine = d.OwnerID == viewerID
+	v.CanDelete = v.IsDraft && (v.IsMine || viewerRole == "owner")
+	return v
+}
+
+func viewDocumentRows(rows []db.ListDocumentsForUserRow, viewerID pgtype.UUID) []web.DocumentView {
+	out := make([]web.DocumentView, 0, len(rows))
+	for _, r := range rows {
+		team := ""
+		if r.TeamName != nil {
+			team = *r.TeamName
+		}
+		out = append(out, viewDocumentFor(r.Document, viewerID, team, r.OwnerEmail, r.ViewerRole))
 	}
 	return out
 }

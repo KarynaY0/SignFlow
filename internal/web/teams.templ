@@ -1,0 +1,196 @@
+package web
+
+import "strconv"
+
+// TeamsPage lists the user's teams and lets them create one.
+templ TeamsPage(nav Nav, teams []TeamRowView, errMsg string) {
+	@Layout("Teams", nav) {
+		<section class="card">
+			<h1>Your teams</h1>
+			<p class="muted">A team is a shared workspace. Documents stay owned by whoever uploaded them; the uploader chooses which ones to share with a team.</p>
+			if len(teams) == 0 {
+				<p class="muted">You are not in any team yet.</p>
+			} else {
+				<ul class="doc-list">
+					for _, t := range teams {
+						<li class="doc-row">
+							<span class="doc-title">{ t.Name }</span>
+							<span class="doc-meta">{ strconv.Itoa(t.MemberCount) } member(s)</span>
+							<span class={ "badge badge-role-" + t.Role }>{ t.Role }</span>
+							<a class="btn" href={ templ.SafeURL("/teams/" + t.ID) }>Open</a>
+						</li>
+					}
+				</ul>
+			}
+		</section>
+		<section class="card">
+			<h2>Create a team</h2>
+			if errMsg != "" {
+				<div class="flash flash-error">{ errMsg }</div>
+			}
+			<form method="post" action="/teams" class="form">
+				@authCSRF(nav.CSRFToken)
+				<div class="field">
+					<label for="name">Team name</label>
+					<input id="name" name="name" type="text" maxlength="100" required/>
+				</div>
+				<button class="btn btn-primary" type="submit">Create team</button>
+			</form>
+		</section>
+	}
+}
+
+// TeamDetail is the team page: members, invitations (owner only) and the
+// documents shared with the team.
+templ TeamDetail(nav Nav, t TeamView, errMsg string, notice string) {
+	@Layout(t.Name, nav) {
+		<p><a href="/teams">← All teams</a></p>
+		<section class="card">
+			<h1>{ t.Name }</h1>
+			<p class="muted">You are the <strong>{ t.Role }</strong> of this team.</p>
+			if errMsg != "" {
+				<div class="flash flash-error">{ errMsg }</div>
+			}
+			if notice != "" {
+				<div class="flash flash-ok">{ notice }</div>
+			}
+		</section>
+		<section class="card">
+			<h2>Members ({ strconv.Itoa(len(t.Members)) })</h2>
+			<div class="table-wrap">
+				<table class="roster">
+					<thead>
+						<tr><th>Member</th><th>Role</th><th>Joined</th><th></th></tr>
+					</thead>
+					<tbody>
+						for _, m := range t.Members {
+							<tr>
+								<td>{ m.Email }
+									if m.IsYou {
+										<span class="muted"> (you)</span>
+									}
+								</td>
+								<td><span class={ "badge badge-role-" + m.Role }>{ m.Role }</span></td>
+								<td>{ m.JoinedAt }</td>
+								<td>
+									if m.CanRemove {
+										<form method="post" action={ templ.SafeURL("/teams/" + t.ID + "/members/" + m.UserID + "/remove") } class="inline">
+											@authCSRF(nav.CSRFToken)
+											<button class="btn btn-danger" type="submit">Remove</button>
+										</form>
+									}
+								</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+			</div>
+		</section>
+		if t.IsOwner {
+			<section class="card">
+				<h2>Invite a member</h2>
+				<p class="muted">They get a private link (valid 7 days). To accept, they must be signed in with the same email address.</p>
+				<form method="post" action={ templ.SafeURL("/teams/" + t.ID + "/invite") } class="form">
+					@authCSRF(nav.CSRFToken)
+					<div class="field">
+						<label for="email">Email address</label>
+						<input id="email" name="email" type="email" required/>
+					</div>
+					<button class="btn btn-primary" type="submit">Send invitation</button>
+				</form>
+				if len(t.Invites) > 0 {
+					<h3>Pending invitations</h3>
+					<ul class="doc-list">
+						for _, i := range t.Invites {
+							<li class="doc-row">
+								<span class="doc-title">{ i.Email }</span>
+								<span class="doc-meta">expires { i.ExpiresAt }</span>
+								<form method="post" action={ templ.SafeURL("/teams/" + t.ID + "/invites/" + i.ID + "/revoke") } class="inline">
+									@authCSRF(nav.CSRFToken)
+									<button class="btn" type="submit">Revoke</button>
+								</form>
+							</li>
+						}
+					</ul>
+				}
+			</section>
+		}
+		<section class="card">
+			<h2>Shared documents ({ strconv.Itoa(len(t.Docs)) })</h2>
+			if len(t.Docs) == 0 {
+				<p class="muted">Nothing is shared with this team yet. Open one of your documents and choose this team under "Sharing".</p>
+			} else {
+				<ul class="doc-list">
+					for _, d := range t.Docs {
+						<li class="doc-row">
+							<span class="doc-title">{ d.Filename }</span>
+							<span class="doc-meta">{ d.SizeHuman } · by { d.OwnerEmail }</span>
+							<span class={ "badge badge-" + d.Status }>{ d.Status }</span>
+							<a class="btn" href={ templ.SafeURL("/documents/" + d.ID) }>View</a>
+						</li>
+					}
+				</ul>
+			}
+		</section>
+		<section class="card">
+			<h2>{ dangerTitle(t.IsOwner) }</h2>
+			if t.IsOwner {
+				<p class="muted">Deleting the team does not delete any documents: they become private to whoever uploaded them.</p>
+				<form method="post" action={ templ.SafeURL("/teams/" + t.ID + "/delete") } class="inline" onsubmit="return confirm('Delete this team? Shared documents become private to their uploaders.');">
+					@authCSRF(nav.CSRFToken)
+					<button class="btn btn-danger" type="submit">Delete team</button>
+				</form>
+			} else {
+				<p class="muted">Leaving stops sharing the documents you shared with this team: they become private again.</p>
+				<form method="post" action={ templ.SafeURL("/teams/" + t.ID + "/leave") } class="inline" onsubmit="return confirm('Leave this team?');">
+					@authCSRF(nav.CSRFToken)
+					<button class="btn btn-danger" type="submit">Leave team</button>
+				</form>
+			}
+		</section>
+	}
+}
+
+func dangerTitle(isOwner bool) string {
+	if isOwner {
+		return "Delete team"
+	}
+	return "Leave team"
+}
+
+// JoinInvite is the invitation landing page.
+templ JoinInvite(nav Nav, j JoinView) {
+	@Layout("Team invitation", nav) {
+		<section class="card">
+			<h1>Join “{ j.TeamName }”</h1>
+			<p>This invitation was sent to <strong>{ j.InvitedEmail }</strong>.</p>
+			switch j.State {
+				case "login":
+					<p>Log in or register with that email address, then open this invitation link again.</p>
+					<div class="actions">
+						<a class="btn btn-primary" href="/login">Log in</a>
+						<a class="btn" href="/register">Register</a>
+					</div>
+				case "mismatch":
+					<div class="flash flash-error">
+						You are signed in as <strong>{ j.YourEmail }</strong>, which is not the invited address.
+						Log out and sign in as { j.InvitedEmail } to accept.
+					</div>
+				default:
+					<form method="post" action={ templ.SafeURL("/teams/join/" + j.Token) } class="form">
+						@authCSRF(nav.CSRFToken)
+						<button class="btn btn-primary" type="submit">Join team</button>
+					</form>
+			}
+		</section>
+	}
+}
+
+templ JoinInvalid(nav Nav) {
+	@Layout("Invitation unavailable", nav) {
+		<section class="card">
+			<h1>This invitation can't be used</h1>
+			<p>It may have expired, been revoked, or already been accepted. Ask the team owner to send a new one.</p>
+		</section>
+	}
+}

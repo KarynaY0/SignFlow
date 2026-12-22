@@ -14,7 +14,7 @@ import (
 const createDocument = `-- name: CreateDocument :one
 INSERT INTO documents (owner_id, filename, content_type, size, file_hash, storage_key)
 VALUES ($1, $2, $3, $4, $5, $6)
-RETURNING id, owner_id, filename, content_type, size, file_hash, storage_key, status, created_at
+RETURNING id, owner_id, filename, content_type, size, file_hash, storage_key, status, created_at, team_id
 `
 
 type CreateDocumentParams struct {
@@ -46,30 +46,60 @@ func (q *Queries) CreateDocument(ctx context.Context, arg CreateDocumentParams) 
 		&i.StorageKey,
 		&i.Status,
 		&i.CreatedAt,
+		&i.TeamID,
 	)
 	return i, err
 }
 
 const deleteDraftDocument = `-- name: DeleteDraftDocument :execrows
-DELETE FROM documents WHERE id = $1 AND owner_id = $2 AND status = 'draft'
+DELETE FROM documents d
+WHERE d.id = $1 AND d.status = 'draft'
+  AND (d.owner_id = $2
+       OR EXISTS (SELECT 1 FROM team_members m
+                   WHERE m.team_id = d.team_id AND m.user_id = $2 AND m.role = 'owner'))
 `
 
 type DeleteDraftDocumentParams struct {
-	ID      pgtype.UUID `json:"id"`
-	OwnerID pgtype.UUID `json:"owner_id"`
+	ID     pgtype.UUID `json:"id"`
+	UserID pgtype.UUID `json:"user_id"`
 }
 
-// Deletes only if the caller owns it AND it is still a draft. Returns rows affected.
+// Deletes only a DRAFT, and only by its uploader or by the owner of the team it
+// is shared with. Returns rows affected.
 func (q *Queries) DeleteDraftDocument(ctx context.Context, arg DeleteDraftDocumentParams) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteDraftDocument, arg.ID, arg.OwnerID)
+	result, err := q.db.Exec(ctx, deleteDraftDocument, arg.ID, arg.UserID)
 	if err != nil {
 		return 0, err
 	}
 	return result.RowsAffected(), nil
 }
 
+const getDocument = `-- name: GetDocument :one
+SELECT id, owner_id, filename, content_type, size, file_hash, storage_key, status, created_at, team_id FROM documents WHERE id = $1
+`
+
+// UNSCOPED by owner. ONLY for token-authorized flows (signer pages), where the
+// signer row — found by token — is what authorizes access to this document.
+func (q *Queries) GetDocument(ctx context.Context, id pgtype.UUID) (Document, error) {
+	row := q.db.QueryRow(ctx, getDocument, id)
+	var i Document
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.Filename,
+		&i.ContentType,
+		&i.Size,
+		&i.FileHash,
+		&i.StorageKey,
+		&i.Status,
+		&i.CreatedAt,
+		&i.TeamID,
+	)
+	return i, err
+}
+
 const getDocumentForOwner = `-- name: GetDocumentForOwner :one
-SELECT id, owner_id, filename, content_type, size, file_hash, storage_key, status, created_at FROM documents WHERE id = $1 AND owner_id = $2
+SELECT id, owner_id, filename, content_type, size, file_hash, storage_key, status, created_at, team_id FROM documents WHERE id = $1 AND owner_id = $2
 `
 
 type GetDocumentForOwnerParams struct {
@@ -77,7 +107,7 @@ type GetDocumentForOwnerParams struct {
 	OwnerID pgtype.UUID `json:"owner_id"`
 }
 
-// Owner-scoped read: nothing is returned for someone else's document.
+// Owner-only read: nothing is returned for someone else's document.
 func (q *Queries) GetDocumentForOwner(ctx context.Context, arg GetDocumentForOwnerParams) (Document, error) {
 	row := q.db.QueryRow(ctx, getDocumentForOwner, arg.ID, arg.OwnerID)
 	var i Document
@@ -91,58 +121,27 @@ func (q *Queries) GetDocumentForOwner(ctx context.Context, arg GetDocumentForOwn
 		&i.StorageKey,
 		&i.Status,
 		&i.CreatedAt,
+		&i.TeamID,
 	)
 	return i, err
 }
 
-const listDocumentsByOwner = `-- name: ListDocumentsByOwner :many
-SELECT id, owner_id, filename, content_type, size, file_hash, storage_key, status, created_at FROM documents WHERE owner_id = $1 ORDER BY created_at DESC
+const getDocumentForUser = `-- name: GetDocumentForUser :one
+SELECT d.id, d.owner_id, d.filename, d.content_type, d.size, d.file_hash, d.storage_key, d.status, d.created_at, d.team_id FROM documents d
+WHERE d.id = $1
+  AND (d.owner_id = $2
+       OR EXISTS (SELECT 1 FROM team_members m WHERE m.team_id = d.team_id AND m.user_id = $2))
 `
 
-func (q *Queries) ListDocumentsByOwner(ctx context.Context, ownerID pgtype.UUID) ([]Document, error) {
-	rows, err := q.db.Query(ctx, listDocumentsByOwner, ownerID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []Document{}
-	for rows.Next() {
-		var i Document
-		if err := rows.Scan(
-			&i.ID,
-			&i.OwnerID,
-			&i.Filename,
-			&i.ContentType,
-			&i.Size,
-			&i.FileHash,
-			&i.StorageKey,
-			&i.Status,
-			&i.CreatedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
+type GetDocumentForUserParams struct {
+	ID     pgtype.UUID `json:"id"`
+	UserID pgtype.UUID `json:"user_id"`
 }
 
-const markDocumentSent = `-- name: MarkDocumentSent :one
-UPDATE documents SET status = 'sent'
-WHERE id = $1 AND owner_id = $2 AND status = 'draft'
-RETURNING id, owner_id, filename, content_type, size, file_hash, storage_key, status, created_at
-`
-
-type MarkDocumentSentParams struct {
-	ID      pgtype.UUID `json:"id"`
-	OwnerID pgtype.UUID `json:"owner_id"`
-}
-
-// Owner-scoped AND draft-guarded; no row (pgx.ErrNoRows) if either fails.
-func (q *Queries) MarkDocumentSent(ctx context.Context, arg MarkDocumentSentParams) (Document, error) {
-	row := q.db.QueryRow(ctx, markDocumentSent, arg.ID, arg.OwnerID)
+// THE access rule for every owner-facing {id} route: you uploaded it, OR it is
+// shared with a team you belong to. Anything else returns no row (404).
+func (q *Queries) GetDocumentForUser(ctx context.Context, arg GetDocumentForUserParams) (Document, error) {
+	row := q.db.QueryRow(ctx, getDocumentForUser, arg.ID, arg.UserID)
 	var i Document
 	err := row.Scan(
 		&i.ID,
@@ -154,6 +153,291 @@ func (q *Queries) MarkDocumentSent(ctx context.Context, arg MarkDocumentSentPara
 		&i.StorageKey,
 		&i.Status,
 		&i.CreatedAt,
+		&i.TeamID,
 	)
 	return i, err
+}
+
+const listDocumentsByTeam = `-- name: ListDocumentsByTeam :many
+SELECT d.id, d.owner_id, d.filename, d.content_type, d.size, d.file_hash, d.storage_key, d.status, d.created_at, d.team_id, u.email AS owner_email
+FROM documents d
+JOIN users u ON u.id = d.owner_id
+WHERE d.team_id = $1
+  AND EXISTS (SELECT 1 FROM team_members m WHERE m.team_id = d.team_id AND m.user_id = $2)
+ORDER BY d.created_at DESC
+`
+
+type ListDocumentsByTeamParams struct {
+	TeamID pgtype.UUID `json:"team_id"`
+	UserID pgtype.UUID `json:"user_id"`
+}
+
+type ListDocumentsByTeamRow struct {
+	Document   Document `json:"document"`
+	OwnerEmail string   `json:"owner_email"`
+}
+
+// Documents shared with one team. Membership is re-checked in SQL, so even a
+// handler bug cannot list a team's documents for a non-member.
+func (q *Queries) ListDocumentsByTeam(ctx context.Context, arg ListDocumentsByTeamParams) ([]ListDocumentsByTeamRow, error) {
+	rows, err := q.db.Query(ctx, listDocumentsByTeam, arg.TeamID, arg.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListDocumentsByTeamRow{}
+	for rows.Next() {
+		var i ListDocumentsByTeamRow
+		if err := rows.Scan(
+			&i.Document.ID,
+			&i.Document.OwnerID,
+			&i.Document.Filename,
+			&i.Document.ContentType,
+			&i.Document.Size,
+			&i.Document.FileHash,
+			&i.Document.StorageKey,
+			&i.Document.Status,
+			&i.Document.CreatedAt,
+			&i.Document.TeamID,
+			&i.OwnerEmail,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDocumentsForUser = `-- name: ListDocumentsForUser :many
+SELECT d.id, d.owner_id, d.filename, d.content_type, d.size, d.file_hash, d.storage_key, d.status, d.created_at, d.team_id,
+       t.name  AS team_name,
+       u.email AS owner_email,
+       COALESCE((SELECT m.role FROM team_members m
+                  WHERE m.team_id = d.team_id AND m.user_id = $1), '')::text AS viewer_role
+FROM documents d
+JOIN users u ON u.id = d.owner_id
+LEFT JOIN teams t ON t.id = d.team_id
+WHERE d.owner_id = $1
+   OR EXISTS (SELECT 1 FROM team_members m WHERE m.team_id = d.team_id AND m.user_id = $1)
+ORDER BY d.created_at DESC
+`
+
+type ListDocumentsForUserRow struct {
+	Document   Document `json:"document"`
+	TeamName   *string  `json:"team_name"`
+	OwnerEmail string   `json:"owner_email"`
+	ViewerRole string   `json:"viewer_role"`
+}
+
+// Everything this user may see: documents they uploaded, plus documents that
+// were shared with a team they belong to. viewer_role is the user's role in the
+// document's team (” for a personal document), used to decide who may delete.
+func (q *Queries) ListDocumentsForUser(ctx context.Context, userID pgtype.UUID) ([]ListDocumentsForUserRow, error) {
+	rows, err := q.db.Query(ctx, listDocumentsForUser, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListDocumentsForUserRow{}
+	for rows.Next() {
+		var i ListDocumentsForUserRow
+		if err := rows.Scan(
+			&i.Document.ID,
+			&i.Document.OwnerID,
+			&i.Document.Filename,
+			&i.Document.ContentType,
+			&i.Document.Size,
+			&i.Document.FileHash,
+			&i.Document.StorageKey,
+			&i.Document.Status,
+			&i.Document.CreatedAt,
+			&i.Document.TeamID,
+			&i.TeamName,
+			&i.OwnerEmail,
+			&i.ViewerRole,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTeamDocumentIDs = `-- name: ListTeamDocumentIDs :many
+SELECT id, filename FROM documents WHERE team_id = $1
+`
+
+type ListTeamDocumentIDsRow struct {
+	ID       pgtype.UUID `json:"id"`
+	Filename string      `json:"filename"`
+}
+
+func (q *Queries) ListTeamDocumentIDs(ctx context.Context, teamID pgtype.UUID) ([]ListTeamDocumentIDsRow, error) {
+	rows, err := q.db.Query(ctx, listTeamDocumentIDs, teamID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTeamDocumentIDsRow{}
+	for rows.Next() {
+		var i ListTeamDocumentIDsRow
+		if err := rows.Scan(&i.ID, &i.Filename); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockDocument = `-- name: LockDocument :one
+SELECT id, owner_id, filename, content_type, size, file_hash, storage_key, status, created_at, team_id FROM documents WHERE id = $1 FOR UPDATE
+`
+
+// Row lock for the sign/decline transactions: serializes them per document, so
+// "document is still open" is checked and acted on atomically.
+func (q *Queries) LockDocument(ctx context.Context, id pgtype.UUID) (Document, error) {
+	row := q.db.QueryRow(ctx, lockDocument, id)
+	var i Document
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.Filename,
+		&i.ContentType,
+		&i.Size,
+		&i.FileHash,
+		&i.StorageKey,
+		&i.Status,
+		&i.CreatedAt,
+		&i.TeamID,
+	)
+	return i, err
+}
+
+const markDocumentCompleted = `-- name: MarkDocumentCompleted :execrows
+UPDATE documents SET status = 'completed' WHERE id = $1 AND status = 'sent'
+`
+
+func (q *Queries) MarkDocumentCompleted(ctx context.Context, id pgtype.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, markDocumentCompleted, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const markDocumentDeclined = `-- name: MarkDocumentDeclined :execrows
+UPDATE documents SET status = 'declined' WHERE id = $1 AND status = 'sent'
+`
+
+// One decline ends the whole request. Guarded: only a 'sent' document can be declined.
+func (q *Queries) MarkDocumentDeclined(ctx context.Context, id pgtype.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, markDocumentDeclined, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const markDocumentSent = `-- name: MarkDocumentSent :one
+UPDATE documents d SET status = 'sent'
+WHERE d.id = $1 AND d.status = 'draft'
+  AND (d.owner_id = $2
+       OR EXISTS (SELECT 1 FROM team_members m WHERE m.team_id = d.team_id AND m.user_id = $2))
+RETURNING d.id, d.owner_id, d.filename, d.content_type, d.size, d.file_hash, d.storage_key, d.status, d.created_at, d.team_id
+`
+
+type MarkDocumentSentParams struct {
+	ID     pgtype.UUID `json:"id"`
+	UserID pgtype.UUID `json:"user_id"`
+}
+
+// Access-scoped AND draft-guarded; no row (pgx.ErrNoRows) if either fails.
+// Any team member may send a shared draft for signature.
+func (q *Queries) MarkDocumentSent(ctx context.Context, arg MarkDocumentSentParams) (Document, error) {
+	row := q.db.QueryRow(ctx, markDocumentSent, arg.ID, arg.UserID)
+	var i Document
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.Filename,
+		&i.ContentType,
+		&i.Size,
+		&i.FileHash,
+		&i.StorageKey,
+		&i.Status,
+		&i.CreatedAt,
+		&i.TeamID,
+	)
+	return i, err
+}
+
+const setDocumentTeam = `-- name: SetDocumentTeam :execrows
+UPDATE documents SET team_id = $1
+WHERE id = $2 AND owner_id = $3
+  AND ($1::uuid IS NULL
+       OR EXISTS (SELECT 1 FROM team_members m
+                   WHERE m.team_id = $1::uuid AND m.user_id = $3))
+`
+
+type SetDocumentTeamParams struct {
+	TeamID  pgtype.UUID `json:"team_id"`
+	ID      pgtype.UUID `json:"id"`
+	OwnerID pgtype.UUID `json:"owner_id"`
+}
+
+// Only the uploader can share, and only with a team they belong to. A NULL
+// team_id un-shares. Zero rows = not your document or not your team.
+func (q *Queries) SetDocumentTeam(ctx context.Context, arg SetDocumentTeamParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setDocumentTeam, arg.TeamID, arg.ID, arg.OwnerID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const unshareMemberDocuments = `-- name: UnshareMemberDocuments :many
+UPDATE documents SET team_id = NULL
+WHERE team_id = $1 AND owner_id = $2
+RETURNING id, filename
+`
+
+type UnshareMemberDocumentsParams struct {
+	TeamID  pgtype.UUID `json:"team_id"`
+	OwnerID pgtype.UUID `json:"owner_id"`
+}
+
+type UnshareMemberDocumentsRow struct {
+	ID       pgtype.UUID `json:"id"`
+	Filename string      `json:"filename"`
+}
+
+// When a member leaves or is removed, the documents THEY shared with the team
+// go private again. Returns what changed so each gets an audit event.
+func (q *Queries) UnshareMemberDocuments(ctx context.Context, arg UnshareMemberDocumentsParams) ([]UnshareMemberDocumentsRow, error) {
+	rows, err := q.db.Query(ctx, unshareMemberDocuments, arg.TeamID, arg.OwnerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []UnshareMemberDocumentsRow{}
+	for rows.Next() {
+		var i UnshareMemberDocumentsRow
+		if err := rows.Scan(&i.ID, &i.Filename); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

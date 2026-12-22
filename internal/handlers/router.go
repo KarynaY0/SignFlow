@@ -60,6 +60,18 @@ func (h *Handlers) Router(staticFS fs.FS, csrfKey []byte) http.Handler {
 	r.Get("/reset/{token}", h.ResetForm)
 	r.Post("/reset/{token}", h.Reset)
 
+	// Signing (lessons 11 and 15): PUBLIC, deliberately outside the auth group.
+	// The token in the URL is the entire authorization; no document id is ever
+	// carried in the request.
+	r.Get("/sign/{token}", h.SignPage)
+	r.Post("/sign/{token}", h.Sign)
+	r.Post("/sign/{token}/decline", h.Decline)
+	r.Get("/sign/{token}/download", h.SignDownload)
+
+	// Team invitation landing page: public GET so a logged-out invitee sees what
+	// to do. Accepting (POST) needs a session and lives in the auth group.
+	r.Get("/teams/join/{token}", h.JoinPage)
+
 	r.Group(func(pr chi.Router) {
 		pr.Use(h.RequireAuth)
 		pr.Get("/dashboard", h.Dashboard)
@@ -69,6 +81,19 @@ func (h *Handlers) Router(staticFS fs.FS, csrfKey []byte) http.Handler {
 		pr.Get("/documents/{id}/download", h.DownloadDocument)
 		pr.Post("/documents/{id}/delete", h.DeleteDocument)
 		pr.Post("/documents/{id}/invite", h.InviteSigners)
+		pr.Get("/documents/{id}/audit.json", h.AuditJSON)
+		pr.Post("/documents/{id}/share", h.ShareDocument)
+
+		// Teams. Static "/teams/join/..." is matched before "/teams/{id}".
+		pr.Get("/teams", h.TeamsPage)
+		pr.Post("/teams", h.CreateTeam)
+		pr.Post("/teams/join/{token}", h.JoinAccept)
+		pr.Get("/teams/{id}", h.TeamDetail)
+		pr.Post("/teams/{id}/invite", h.InviteTeamMember)
+		pr.Post("/teams/{id}/invites/{inviteID}/revoke", h.RevokeTeamInvite)
+		pr.Post("/teams/{id}/members/{userID}/remove", h.RemoveTeamMember)
+		pr.Post("/teams/{id}/leave", h.LeaveTeam)
+		pr.Post("/teams/{id}/delete", h.DeleteTeam)
 	})
 
 	return r

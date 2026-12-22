@@ -11,10 +11,21 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countPendingSigners = `-- name: CountPendingSigners :one
+SELECT count(*) FROM signers WHERE document_id = $1 AND status = 'pending'
+`
+
+func (q *Queries) CountPendingSigners(ctx context.Context, documentID pgtype.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countPendingSigners, documentID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createSigner = `-- name: CreateSigner :one
 INSERT INTO signers (document_id, email, token_hash, expires_at)
 VALUES ($1, $2, $3, $4)
-RETURNING id, document_id, email, token_hash, status, signed_name, signed_at, signed_doc_hash, expires_at, created_at
+RETURNING id, document_id, email, token_hash, status, signed_name, signed_at, signed_doc_hash, expires_at, created_at, decline_reason
 `
 
 type CreateSignerParams struct {
@@ -43,12 +54,58 @@ func (q *Queries) CreateSigner(ctx context.Context, arg CreateSignerParams) (Sig
 		&i.SignedDocHash,
 		&i.ExpiresAt,
 		&i.CreatedAt,
+		&i.DeclineReason,
+	)
+	return i, err
+}
+
+const declineSigner = `-- name: DeclineSigner :execrows
+UPDATE signers
+SET status = 'declined', decline_reason = $2
+WHERE id = $1 AND status = 'pending'
+`
+
+type DeclineSignerParams struct {
+	ID            pgtype.UUID `json:"id"`
+	DeclineReason *string     `json:"decline_reason"`
+}
+
+// Same single-use guard as SignSigner: a spent token declines zero rows.
+func (q *Queries) DeclineSigner(ctx context.Context, arg DeclineSignerParams) (int64, error) {
+	result, err := q.db.Exec(ctx, declineSigner, arg.ID, arg.DeclineReason)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const getSignerByToken = `-- name: GetSignerByToken :one
+SELECT id, document_id, email, token_hash, status, signed_name, signed_at, signed_doc_hash, expires_at, created_at, decline_reason FROM signers WHERE token_hash = $1
+`
+
+// The token hash is the only key a signer presents. Unique, so it maps to
+// exactly one signer row — no signer can reach another's row or document.
+func (q *Queries) GetSignerByToken(ctx context.Context, tokenHash string) (Signer, error) {
+	row := q.db.QueryRow(ctx, getSignerByToken, tokenHash)
+	var i Signer
+	err := row.Scan(
+		&i.ID,
+		&i.DocumentID,
+		&i.Email,
+		&i.TokenHash,
+		&i.Status,
+		&i.SignedName,
+		&i.SignedAt,
+		&i.SignedDocHash,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+		&i.DeclineReason,
 	)
 	return i, err
 }
 
 const listSignersByDocument = `-- name: ListSignersByDocument :many
-SELECT id, document_id, email, token_hash, status, signed_name, signed_at, signed_doc_hash, expires_at, created_at FROM signers WHERE document_id = $1 ORDER BY created_at, email
+SELECT id, document_id, email, token_hash, status, signed_name, signed_at, signed_doc_hash, expires_at, created_at, decline_reason FROM signers WHERE document_id = $1 ORDER BY created_at, email
 `
 
 func (q *Queries) ListSignersByDocument(ctx context.Context, documentID pgtype.UUID) ([]Signer, error) {
@@ -71,6 +128,7 @@ func (q *Queries) ListSignersByDocument(ctx context.Context, documentID pgtype.U
 			&i.SignedDocHash,
 			&i.ExpiresAt,
 			&i.CreatedAt,
+			&i.DeclineReason,
 		); err != nil {
 			return nil, err
 		}
@@ -80,4 +138,26 @@ func (q *Queries) ListSignersByDocument(ctx context.Context, documentID pgtype.U
 		return nil, err
 	}
 	return items, nil
+}
+
+const signSigner = `-- name: SignSigner :execrows
+UPDATE signers
+SET status = 'signed', signed_name = $2, signed_at = now(), signed_doc_hash = $3
+WHERE id = $1 AND status = 'pending'
+`
+
+type SignSignerParams struct {
+	ID            pgtype.UUID `json:"id"`
+	SignedName    *string     `json:"signed_name"`
+	SignedDocHash *string     `json:"signed_doc_hash"`
+}
+
+// Records the signature, but only if still pending. The status='pending' guard
+// makes signing single-use: a spent token updates zero rows.
+func (q *Queries) SignSigner(ctx context.Context, arg SignSignerParams) (int64, error) {
+	result, err := q.db.Exec(ctx, signSigner, arg.ID, arg.SignedName, arg.SignedDocHash)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
